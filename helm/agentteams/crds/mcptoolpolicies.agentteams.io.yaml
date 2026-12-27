@@ -1,0 +1,92 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: mcptoolpolicies.agentteams.io
+spec:
+  group: agentteams.io
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [subject, server]
+              properties:
+                subject:
+                  type: object
+                  required: [kind, name]
+                  properties:
+                    kind:
+                      type: string
+                      enum: [Worker, Team, ManagedAgent]
+                    name:
+                      type: string
+                server:
+                  type: string
+                allow:
+                  type: array
+                  items:
+                    type: string
+                deny:
+                  type: array
+                  items:
+                    type: string
+                enforce:
+                  type: boolean
+            status:
+              type: object
+              properties:
+                evaluatedCalls:
+                  type: integer
+                  format: int64
+                blockedCalls:
+                  type: integer
+                  format: int64
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Subject
+          type: string
+          jsonPath: .spec.subject.name
+        - name: Server
+          type: string
+          jsonPath: .spec.server
+        - name: Blocked
+          type: integer
+          jsonPath: .status.blockedCalls
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    kind: MCPToolPolicy
+    listKind: MCPToolPolicyList
+    plural: mcptoolpolicies
+    singular: mcptoolpolicy
+    shortNames: [mtp]

@@ -1,0 +1,27 @@
+name: Check AgentCore Enterprise Features
+
+on:
+  pull_request:
+    paths:
+      - 'agentteams-controller/api/v1beta1/**'
+      - 'agentteams-controller/internal/**'
+      - 'agentteams-controller/config/crd/**'
+      - 'helm/agentteams/crds/**'
+      - 'tests/check-agentcore-enterprise.sh'
+      - '.github/workflows/check-agentcore-enterprise.yml'
+  workflow_dispatch: ~
+
+jobs:
+  check-agentcore-enterprise:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: agentteams-controller/go.mod
+
+      - name: Verify enterprise feature conformance
+        run: bash tests/check-agentcore-enterprise.sh

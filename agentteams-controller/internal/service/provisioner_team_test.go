@@ -383,6 +383,7 @@ func (f fakeCredentialStore) List(_ context.Context) ([]string, error) {
 
 type fakeGateway struct{}
 
+func (fakeGateway) DeleteServiceSource(context.Context, string) error                  { return nil }
 func (fakeGateway) EnsureConsumer(context.Context, gateway.ConsumerRequest) (*gateway.ConsumerResult, error) {
 	return &gateway.ConsumerResult{}, nil
 }

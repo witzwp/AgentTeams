@@ -381,6 +381,14 @@ type NamespacedSecretRef struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
+// SecretKeyRef identifies one value inside a K8s Secret. Namespace defaults
+// to the controller namespace when empty.
+type SecretKeyRef struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+	Key       string `json:"key"`
+}
+
 // GetBackendRuntime returns the explicitly set backendRuntime from spec, or empty string
 // if not set. Empty means "use cluster-level default from AGENTTEAMS_WORKER_BACKEND_RUNTIME".
 func (s WorkerSpec) GetBackendRuntime() string {
@@ -1131,4 +1139,606 @@ type LoopList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []Loop `json:"items"`
+}
+
+// ---------------------------------------------------------------------------
+// Enterprise capabilities (AgentCore commercial parity)
+// See docs/design/agentcore-enterprise-features.md.
+// ---------------------------------------------------------------------------
+
+// ManagedAgentAuthMode constants select how platform members authenticate
+// inbound calls to a ManagedAgent endpoint.
+const (
+	// ManagedAgentAuthPlatformConsumer injects the caller's gateway consumer
+	// key on the upstream request (default).
+	ManagedAgentAuthPlatformConsumer = "platform-consumer"
+	// ManagedAgentAuthNone passes requests through without added credentials.
+	ManagedAgentAuthNone = "none"
+)
+
+// ManagedAgentProtocol constants select the wire protocol of the external
+// agent endpoint.
+const (
+	ManagedAgentProtocolHTTP   = "http"
+	ManagedAgentProtocolMCP    = "mcp"
+	ManagedAgentProtocolMatrix = "matrix"
+)
+
+// ManagedAgentPhase constants are the lifecycle phases of a ManagedAgent.
+const (
+	ManagedAgentPhasePending  = "Pending"
+	ManagedAgentPhaseReady    = "Ready"
+	ManagedAgentPhaseDegraded = "Degraded"
+	ManagedAgentPhaseDisabled = "Disabled"
+)
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// ManagedAgent registers an externally hosted agent (SaaS or self-managed,
+// any runtime) into the platform without rewriting it. The controller gives
+// it a platform identity (Matrix user), inbound authentication (gateway
+// consumer + route) and health observability, so platform members can
+// discover and call it like any member.
+//
+// Unlike Edge Workers (which run the AgentTeams worker image off-cluster),
+// a ManagedAgent keeps its original runtime environment: AgentCore
+// "远程纳管 Agent" parity.
+type ManagedAgent struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              ManagedAgentSpec   `json:"spec"`
+	Status            ManagedAgentStatus `json:"status,omitempty"`
+}
+
+type ManagedAgentSpec struct {
+	// DisplayName is the human readable name shown in dashboards.
+	DisplayName string `json:"displayName,omitempty"`
+	// Endpoint is the external base URL of the agent service (required).
+	Endpoint string `json:"endpoint"`
+	// Protocol selects the wire protocol: http (default), mcp, or matrix.
+	// +kubebuilder:validation:Enum=http;mcp;matrix
+	Protocol string `json:"protocol,omitempty"`
+	// Auth selects inbound credential injection: platform-consumer (default)
+	// or none.
+	// +kubebuilder:validation:Enum=platform-consumer;none
+	Auth string `json:"auth,omitempty"`
+	// TeamRef optionally adds the agent to an existing Team.
+	TeamRef string `json:"teamRef,omitempty"`
+	// Capabilities are free-form capability labels for discovery.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// HealthCheck configures the controller's periodic probe of Endpoint.
+	HealthCheck *ManagedAgentHealthCheck `json:"healthCheck,omitempty"`
+	// Enabled pauses routing and marks the agent Disabled when false.
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+type ManagedAgentHealthCheck struct {
+	// Path is appended to Endpoint for the probe. Default "/healthz".
+	Path string `json:"path,omitempty"`
+	// IntervalSeconds between probes. Default 30.
+	IntervalSeconds *int32 `json:"intervalSeconds,omitempty"`
+	// TimeoutSeconds per probe. Default 5.
+	TimeoutSeconds *int32 `json:"timeoutSeconds,omitempty"`
+}
+
+type ManagedAgentStatus struct {
+	// Phase is Pending | Ready | Degraded | Disabled.
+	Phase string `json:"phase,omitempty"`
+	// MatrixUserID is the platform identity provisioned for this agent.
+	MatrixUserID string `json:"matrixUserID,omitempty"`
+	// RoomID is the agent's DM room with the Manager.
+	RoomID string `json:"roomID,omitempty"`
+	// ConsumerName is the gateway consumer used for inbound authentication.
+	ConsumerName string `json:"consumerName,omitempty"`
+	// RouteName is the gateway route exposing the agent through the platform.
+	RouteName string `json:"routeName,omitempty"`
+	// LastSeen is the last successful health probe time.
+	LastSeen *metav1.Time `json:"lastSeen,omitempty"`
+	// ConsecutiveFailures counts probes failed since the last success.
+	ConsecutiveFailures int32 `json:"consecutiveFailures,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type ManagedAgentList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []ManagedAgent `json:"items"`
+}
+
+// AgentReleasePhase constants are the lifecycle phases of an AgentRelease.
+const (
+	AgentReleasePhasePending    = "Pending"
+	AgentReleasePhaseDeployed   = "Deployed"
+	AgentReleasePhaseFailed     = "Failed"
+	AgentReleasePhaseSuperseded = "Superseded"
+)
+
+// AnnotationReleaseBlocked marks an AgentEndpoint whose releaseRef changes
+// must be rejected (production freeze). Value "true" blocks reconcile-driven
+// and API-driven release switches until removed.
+const AnnotationReleaseBlocked = "agentteams.io/release-blocked"
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentRelease is an immutable, versioned production snapshot of one agent's
+// configuration (Worker or ManagedAgent). Deploying and rolling back an
+// AgentEndpoint means pointing its releaseRef at a different AgentRelease.
+// AgentCore "生产版本发布" parity.
+type AgentRelease struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentReleaseSpec   `json:"spec"`
+	Status            AgentReleaseStatus `json:"status,omitempty"`
+}
+
+type AgentReleaseSpec struct {
+	// Source identifies the agent being snapshotted: exactly one of
+	// WorkerRef / ManagedAgentRef.
+	WorkerRef       string `json:"workerRef,omitempty"`
+	ManagedAgentRef string `json:"managedAgentRef,omitempty"`
+	// Version is the caller-chosen release version (e.g. "1.2.0").
+	Version string `json:"version"`
+	// Notes are free-form release notes.
+	Notes string `json:"notes,omitempty"`
+}
+
+type AgentReleaseStatus struct {
+	// Phase is Pending | Deployed | Failed | Superseded.
+	Phase string `json:"phase,omitempty"`
+	// SnapshotDigest is a stable digest of the source spec at snapshot time.
+	SnapshotDigest string `json:"snapshotDigest,omitempty"`
+	// DeployedAt is when the release was first observed deployed.
+	DeployedAt *metav1.Time `json:"deployedAt,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type AgentReleaseList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentRelease `json:"items"`
+}
+
+// AgentEndpointPhase constants are the lifecycle phases of an AgentEndpoint.
+const (
+	AgentEndpointPhasePending = "Pending"
+	AgentEndpointPhaseReady   = "Ready"
+	AgentEndpointPhaseFailed  = "Failed"
+)
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentEndpoint exposes one production release of an agent (with optional
+// canary) at a stable URL through the gateway. AgentCore "Endpoint 管理"
+// parity: the URL stays stable across release switches and rollbacks.
+type AgentEndpoint struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentEndpointSpec   `json:"spec"`
+	Status            AgentEndpointStatus `json:"status,omitempty"`
+}
+
+type AgentEndpointSpec struct {
+	// ReleaseRef names the AgentRelease serving production traffic.
+	ReleaseRef string `json:"releaseRef"`
+	// Canary optionally splits traffic to another release.
+	Canary *AgentEndpointCanary `json:"canary,omitempty"`
+	// Host is the public host name; the controller generates one when empty.
+	Host string `json:"host,omitempty"`
+	// RequireAuth enforces gateway consumer-key authentication inbound.
+	RequireAuth *bool `json:"requireAuth,omitempty"`
+}
+
+type AgentEndpointCanary struct {
+	// ReleaseRef names the canary AgentRelease.
+	ReleaseRef string `json:"releaseRef"`
+	// Weight is the canary traffic percentage 0-100.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	Weight int32 `json:"weight"`
+}
+
+type AgentEndpointStatus struct {
+	// Phase is Pending | Ready | Failed.
+	Phase string `json:"phase,omitempty"`
+	// URL is the public endpoint URL (stable across release changes).
+	URL string `json:"url,omitempty"`
+	// ActiveReleaseRef mirrors the release currently serving production.
+	ActiveReleaseRef string `json:"activeReleaseRef,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type AgentEndpointList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentEndpoint `json:"items"`
+}
+
+// AgentSessionPhase constants are the lifecycle phases of an AgentSession.
+const (
+	AgentSessionPhaseActive = "Active"
+	AgentSessionPhaseIdle   = "Idle"
+	AgentSessionPhaseClosed = "Closed"
+)
+
+// LabelAgentSessionPool marks an AgentSession as belonging to an AgentPool.
+const LabelAgentSessionPool = "agentteams.io/pool"
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentSession tracks one human/agent conversation session against a Worker
+// or an AgentPool. Sessions drive AgentPool autoscaling and idle lifecycle
+// management. AgentCore "Session 管理" parity.
+type AgentSession struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentSessionSpec   `json:"spec"`
+	Status            AgentSessionStatus `json:"status,omitempty"`
+}
+
+type AgentSessionOwner struct {
+	// Kind is Human | Worker | ManagedAgent.
+	// +kubebuilder:validation:Enum=Human;Worker;ManagedAgent
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type AgentSessionSpec struct {
+	// Owner is the session initiator.
+	Owner AgentSessionOwner `json:"owner"`
+	// PoolRef assigns the session to an AgentPool (mutually exclusive with
+	// WorkerRef).
+	PoolRef string `json:"poolRef,omitempty"`
+	// WorkerRef pins the session to one specific Worker.
+	WorkerRef string `json:"workerRef,omitempty"`
+	// IdleTimeoutSeconds before an Active session becomes Idle. Default 1800.
+	IdleTimeoutSeconds *int32 `json:"idleTimeoutSeconds,omitempty"`
+}
+
+type AgentSessionStatus struct {
+	// Phase is Active | Idle | Closed.
+	Phase string `json:"phase,omitempty"`
+	// AssignedWorker is the pool worker currently serving the session.
+	AssignedWorker string `json:"assignedWorker,omitempty"`
+	// LastActivity is the last observed interaction time.
+	LastActivity *metav1.Time `json:"lastActivity,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type AgentSessionList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentSession `json:"items"`
+}
+
+// AgentPoolPhase constants are the lifecycle phases of an AgentPool.
+const (
+	AgentPoolPhasePending = "Pending"
+	AgentPoolPhaseReady   = "Ready"
+	AgentPoolPhaseFailed  = "Failed"
+)
+
+// AnnotationAgentPoolDraining marks a pool member Worker that is draining:
+// no new sessions are assigned to it and the pool controller removes it once
+// its sessions reach Closed.
+const AnnotationAgentPoolDraining = "agentteams.io/draining"
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentPool maintains a set of identical Workers from a template and scales
+// them based on live AgentSession density — self-contained autoscaling that
+// needs no external metrics stack. AgentCore "自动弹性" parity.
+type AgentPool struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentPoolSpec   `json:"spec"`
+	Status            AgentPoolStatus `json:"status,omitempty"`
+}
+
+type AgentPoolSize struct {
+	// Replicas is the desired steady-state worker count (clamped to
+	// min/max by the controller).
+	Replicas *int32 `json:"replicas,omitempty"`
+	// MinReplicas is the floor for autoscaling. Default 1.
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
+	// MaxReplicas is the ceiling for autoscaling. Default 10.
+	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
+}
+
+type AgentPoolScaleOn struct {
+	// ActiveSessionsPerWorker is the target session density: when active
+	// sessions per worker exceeds it, the pool scales out.
+	ActiveSessionsPerWorker *int32 `json:"activeSessionsPerWorker,omitempty"`
+}
+
+// AgentPoolWorkerTemplate is the subset of WorkerSpec a pool member is
+// created from. Name, replicas-like fields and deployMode are managed by
+// the pool and must not be set here.
+type AgentPoolWorkerTemplate struct {
+	Model         string                     `json:"model,omitempty"`
+	ModelProvider string                     `json:"modelProvider,omitempty"`
+	Runtime       string                     `json:"runtime,omitempty"`
+	Image         string                     `json:"image,omitempty"`
+	Resources     *AgentResourceRequirements `json:"resources,omitempty"`
+	MCPServers    []MCPServer                `json:"mcpServers,omitempty"`
+	ApprovalMode  string                     `json:"approvalMode,omitempty"`
+}
+
+type AgentPoolSpec struct {
+	Size     AgentPoolSize           `json:"size,omitempty"`
+	ScaleOn  AgentPoolScaleOn        `json:"scaleOn,omitempty"`
+	Template AgentPoolWorkerTemplate `json:"template"`
+	TeamRef  string                  `json:"teamRef,omitempty"`
+}
+
+type AgentPoolStatus struct {
+	// Phase is Pending | Ready | Failed.
+	Phase string `json:"phase,omitempty"`
+	// Replicas is the current live worker count.
+	Replicas int32 `json:"replicas,omitempty"`
+	// ActiveSessions counted across the pool.
+	ActiveSessions int32 `json:"activeSessions,omitempty"`
+	// Workers lists the current pool member names.
+	Workers []string `json:"workers,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type AgentPoolList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentPool `json:"items"`
+}
+
+// IdentityProviderPhase constants are the lifecycle phases of an IdentityProvider.
+const (
+	IdentityProviderPhasePending = "Pending"
+	IdentityProviderPhaseReady   = "Ready"
+	IdentityProviderPhaseFailed  = "Failed"
+)
+
+// LabelHumanIdentitySource marks a Human as provisioned from an external
+// identity provider directory sync.
+const LabelHumanIdentitySource = "agentteams.io/identity-source"
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// IdentityProvider configures enterprise SSO (OIDC) and directory sync:
+// employees sign in with the corporate account and the directory reconciler
+// keeps Human CRs and Team memberships in sync with the IdP. AgentCore
+// "企业账号登录与通讯录同步" parity.
+type IdentityProvider struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              IdentityProviderSpec   `json:"spec"`
+	Status            IdentityProviderStatus `json:"status,omitempty"`
+}
+
+type IdentityProviderClaimMapping struct {
+	Username    string `json:"username,omitempty"`
+	Email       string `json:"email,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	Groups      string `json:"groups,omitempty"`
+}
+
+type DirectorySyncSpec struct {
+	// Enabled turns on periodic directory synchronization.
+	Enabled *bool `json:"enabled,omitempty"`
+	// IntervalSeconds between sync runs. Default 300.
+	IntervalSeconds *int32 `json:"intervalSeconds,omitempty"`
+	// TeamMapping maps IdP group names to existing Team names.
+	TeamMapping map[string]string `json:"teamMapping,omitempty"`
+	// DeactivateMissing deactivates Humans absent from the directory.
+	DeactivateMissing *bool `json:"deactivateMissing,omitempty"`
+}
+
+type IdentityProviderSpec struct {
+	// Type selects the protocol: oidc (only supported value).
+	// +kubebuilder:validation:Enum=oidc
+	Type string `json:"type"`
+	// Issuer is the OIDC issuer URL (discovery document location).
+	Issuer string `json:"issuer"`
+	// ClientID is the OIDC relying-party client id.
+	ClientID string `json:"clientID"`
+	// ClientSecretRef references the client secret value inside a K8s Secret.
+	ClientSecretRef SecretKeyRef `json:"clientSecretRef"`
+	// RedirectURL is the registered callback URL.
+	RedirectURL string `json:"redirectURL"`
+	// Scopes requested during login. Default [openid, profile, email].
+	Scopes []string `json:"scopes,omitempty"`
+	// ClaimMapping maps IdP claims to platform user fields.
+	ClaimMapping *IdentityProviderClaimMapping `json:"claimMapping,omitempty"`
+	// DirectorySync configures contact/directory synchronization.
+	DirectorySync *DirectorySyncSpec `json:"directorySync,omitempty"`
+}
+
+type IdentityProviderStatus struct {
+	// Phase is Pending | Ready | Failed.
+	Phase string `json:"phase,omitempty"`
+	// LastSync is the last directory sync run time.
+	LastSync *metav1.Time `json:"lastSync,omitempty"`
+	// SyncedUsers counts Humans provisioned from this provider.
+	SyncedUsers int32 `json:"syncedUsers,omitempty"`
+	// LastError describes the most recent sync/login failure, if any.
+	LastError string `json:"lastError,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type IdentityProviderList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []IdentityProvider `json:"items"`
+}
+
+// MCPToolPolicySubject kinds a policy can target.
+const (
+	MCPToolPolicySubjectWorker       = "Worker"
+	MCPToolPolicySubjectTeam         = "Team"
+	MCPToolPolicySubjectManagedAgent = "ManagedAgent"
+)
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// MCPToolPolicy authorizes which tools of one MCP server a subject
+// (Worker / Team / ManagedAgent) may call. Enforcement filters published
+// tool lists and audits every decision. AgentCore "MCP 工具级授权" parity.
+type MCPToolPolicy struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              MCPToolPolicySpec   `json:"spec"`
+	Status            MCPToolPolicyStatus `json:"status,omitempty"`
+}
+
+type MCPToolPolicySubject struct {
+	// Kind is Worker | Team | ManagedAgent.
+	// +kubebuilder:validation:Enum=Worker;Team;ManagedAgent
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type MCPToolPolicySpec struct {
+	Subject MCPToolPolicySubject `json:"subject"`
+	// Server is the MCP server name as known to mcporter / the gateway.
+	Server string `json:"server"`
+	// Allow lists permitted tool names. Empty means all tools are allowed
+	// unless denied.
+	Allow []string `json:"allow,omitempty"`
+	// Deny lists forbidden tool names; wins over Allow.
+	Deny []string `json:"deny,omitempty"`
+	// Enforce false records evaluations as audit events without blocking.
+	Enforce *bool `json:"enforce,omitempty"`
+}
+
+type MCPToolPolicyStatus struct {
+	// EvaluatedCalls counts tool calls evaluated against this policy.
+	EvaluatedCalls int64 `json:"evaluatedCalls,omitempty"`
+	// BlockedCalls counts tool calls blocked by this policy.
+	BlockedCalls int64 `json:"blockedCalls,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type MCPToolPolicyList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []MCPToolPolicy `json:"items"`
+}
+
+// AgentImagePhase constants are the lifecycle phases of an AgentImage build.
+const (
+	AgentImagePhasePending   = "Pending"
+	AgentImagePhaseBuilding  = "Building"
+	AgentImagePhaseSucceeded = "Succeeded"
+	AgentImagePhaseFailed    = "Failed"
+)
+
+// +genclient
+// +kubebuilder:subresource:status
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentImage builds a custom high-code agent image from source (git) and
+// pushes it to a registry. The resulting imageRef+digest can be referenced
+// by a Worker spec. AgentCore "高代码 Agent 自定义镜像托管" parity.
+type AgentImage struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentImageSpec   `json:"spec"`
+	Status            AgentImageStatus `json:"status,omitempty"`
+}
+
+type AgentImageGitSource struct {
+	URL string `json:"url"`
+	Ref string `json:"ref,omitempty"`
+}
+
+type AgentImageSource struct {
+	Git        AgentImageGitSource `json:"git"`
+	ContextDir string              `json:"contextDir,omitempty"`
+	Dockerfile string              `json:"dockerfile,omitempty"`
+}
+
+type AgentImagePush struct {
+	// Image is the repository to push to, e.g. registry.example.com/acme/agent.
+	Image string `json:"image"`
+	// Tag is the tag to push. Default "latest".
+	Tag string `json:"tag,omitempty"`
+	// SecretRef references the dockerconfigjson credentials inside a K8s Secret.
+	SecretRef SecretKeyRef `json:"secretRef"`
+}
+
+type AgentImageSpec struct {
+	Source    AgentImageSource  `json:"source"`
+	Push      AgentImagePush    `json:"push"`
+	BuildArgs map[string]string `json:"buildArgs,omitempty"`
+}
+
+type AgentImageStatus struct {
+	// Phase is Pending | Building | Succeeded | Failed.
+	Phase string `json:"phase,omitempty"`
+	// ImageRef is the fully qualified pushed image reference.
+	ImageRef string `json:"imageRef,omitempty"`
+	// Digest is the pushed image digest (immutable reference).
+	Digest string `json:"digest,omitempty"`
+	// JobName is the build Job created for this build.
+	JobName string `json:"jobName,omitempty"`
+	// LastError describes the most recent build failure, if any.
+	LastError string `json:"lastError,omitempty"`
+	// ObservedGeneration is the metadata.generation last reconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions tracks typed conditions following metav1.Condition semantics.
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+type AgentImageList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentImage `json:"items"`
 }

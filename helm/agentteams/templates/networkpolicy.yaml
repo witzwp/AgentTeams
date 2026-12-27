@@ -1,0 +1,29 @@
+{{- if .Values.vpcAccess.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "agentteams.fullname" . }}-default
+  namespace: {{ include "agentteams.namespace" . }}
+  labels:
+    {{- include "agentteams.commonLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Default stance: deny cross-namespace ingress, allow same-namespace pods
+    # (controller, Tuwunel, Higress, MinIO and all AgentTeams-managed pods).
+    - from:
+        - podSelector: {}
+    {{- with .Values.vpcAccess.networkPolicy.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:
+    # Egress stays allow-all (DNS, LLM/SaaS APIs, Matrix federation): only
+    # additional restrictive rules are appended from values.
+    - {}
+    {{- with .Values.vpcAccess.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

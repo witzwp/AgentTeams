@@ -589,6 +589,13 @@ func (c *HigressClient) EnsureStaticServiceSource(ctx context.Context, name, add
 	return c.ensureStaticServiceSource(ctx, name, address, port, protocol)
 }
 
+// DeleteServiceSource removes a service source; missing sources are ignored
+// (the Console DELETE is idempotent for this client).
+func (c *HigressClient) DeleteServiceSource(ctx context.Context, name string) error {
+	c.deleteServiceSource(ctx, name)
+	return nil
+}
+
 func (c *HigressClient) EnsureRoute(ctx context.Context, name string, domains []string, serviceName string, port int, pathPrefix string) error {
 	return c.ensureRoute(ctx, name, domains, serviceName, port, pathPrefix)
 }

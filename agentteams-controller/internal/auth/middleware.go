@@ -11,6 +11,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// SessionCookieName is the browser cookie carrying a dashboard session
+// issued by the OIDC login flow (server.NewMatrixSessionIssuer sets it).
+// The middleware falls back to this cookie when no Authorization header is
+// present; the same whoami validation path applies.
+const SessionCookieName = "agentteams_session"
+
 type contextKey string
 
 const callerKey contextKey = "caller"
@@ -163,12 +169,17 @@ func (m *Middleware) authenticateAndEnrich(r *http.Request) (*CallerIdentity, bo
 
 func extractBearerToken(r *http.Request) string {
 	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" {
-		return ""
+	if authHeader != "" {
+		token := strings.TrimPrefix(authHeader, "Bearer ")
+		if token != authHeader {
+			return token
+		}
 	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if token == authHeader {
-		return ""
+	// Browser sessions issued by the OIDC login flow carry the Matrix access
+	// token in an HttpOnly cookie (server.SessionCookieName); the same
+	// whoami validation path applies. Header wins when both are present.
+	if c, err := r.Cookie(SessionCookieName); err == nil {
+		return c.Value
 	}
-	return token
+	return ""
 }

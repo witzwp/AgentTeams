@@ -51,6 +51,50 @@ type AuthzRequest struct {
 	ResourceTeam string // target resource's team (resolved by handler/middleware)
 }
 
+// Enterprise resource kinds (AgentCore commercial parity). Single source of
+// truth: the HTTP route registrations in internal/server reference these
+// constants, so a registration and the authorizer cannot drift apart.
+const (
+	KindManagedAgent     = "managed-agent"
+	KindAgentRelease     = "agent-release"
+	KindAgentEndpoint    = "agent-endpoint"
+	KindAgentSession     = "agent-session"
+	KindAgentPool        = "agent-pool"
+	KindIdentityProvider = "identity-provider"
+	KindMCPToolPolicy    = "mcp-tool-policy"
+	KindAgentImage       = "agent-image"
+)
+
+// authorizeEnterpriseDefault applies the shared enterprise-surface policy:
+// scoped reads for every authenticated role, session open/close for humans,
+// everything else denied. Called from the human and team-leader default
+// branches (the worker default denies before reaching this).
+func (a *Authorizer) authorizeEnterpriseDefault(caller *CallerIdentity, req AuthzRequest) error {
+	if req.Action == ActionGet || req.Action == ActionList {
+		return nil // handlers filter or 404-hide cross-team entries
+	}
+	if caller.Role == RoleHuman && req.ResourceKind == KindAgentSession &&
+		(req.Action == ActionCreate || req.Action == ActionUpdate) {
+		return nil // the session handler binds owner=caller
+	}
+	return deny(caller, req)
+}
+
+// enterpriseKinds are the AgentCore enterprise-parity resource kinds
+// (远程纳管 Agent、版本发布/Endpoint、Session/Pool、身份源、MCP 工具级策略、
+// 自定义镜像). v1 policy: humans and team leaders hold scoped reads (the
+// handlers filter or 404-hide cross-team entries); humans may open and
+// close their own agent-sessions; every write stays admin/manager (L1).
+func enterpriseKind(kind string) bool {
+	switch kind {
+	case KindManagedAgent, KindAgentRelease, KindAgentEndpoint,
+		KindAgentSession, KindAgentPool, KindIdentityProvider,
+		KindMCPToolPolicy, KindAgentImage:
+		return true
+	}
+	return false
+}
+
 // Authorizer enforces the Role + Team permission matrix.
 type Authorizer struct{}
 
@@ -251,6 +295,9 @@ func (a *Authorizer) authorizeHuman(caller *CallerIdentity, req AuthzRequest) er
 		return deny(caller, req)
 
 	default:
+		if enterpriseKind(req.ResourceKind) {
+			return a.authorizeEnterpriseDefault(caller, req)
+		}
 		return deny(caller, req)
 	}
 }
@@ -343,6 +390,9 @@ func (a *Authorizer) authorizeTeamLeader(caller *CallerIdentity, req AuthzReques
 		return deny(caller, req)
 
 	default:
+		if enterpriseKind(req.ResourceKind) {
+			return a.authorizeEnterpriseDefault(caller, req)
+		}
 		return deny(caller, req)
 	}
 }

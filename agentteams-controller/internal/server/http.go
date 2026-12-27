@@ -221,6 +221,97 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	}
 	nameFn := authpkg.NameFromPath
 
+	// --- Enterprise surfaces (AgentCore commercial parity, §1-§6 of
+	// docs/design/agentcore-enterprise-features.md) ---
+	// ManagedAgent / AgentRelease / AgentEndpoint: remote agent onboarding and
+	// production release + endpoint management.
+	mah := NewManagedAgentHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+	mah.ControllerName = deps.ControllerName
+	arh := NewAgentReleaseHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+	arh.ControllerName = deps.ControllerName
+	aeh := NewAgentEndpointHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+	aeh.ControllerName = deps.ControllerName
+	// AgentSession / AgentPool: session lifecycle and self-contained
+	// session-density autoscaling.
+	agentSessionCaller := func(r *http.Request) (string, bool) {
+		caller := authpkg.CallerFromContext(r.Context())
+		if caller == nil {
+			return "", false
+		}
+		return caller.Username, caller.Role == authpkg.RoleAdmin || caller.Role == authpkg.RoleManager
+	}
+	sessH := NewAgentSessionHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient, agentSessionCaller)
+	poolH := NewAgentPoolHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+	// IdentityProvider: OIDC SSO + directory sync. The OIDC login/callback
+	// routes are deliberately NOT behind mw.Authenticate — the browser has
+	// no bearer token until the callback completes and issues the session
+	// cookie (session_issuer.go).
+	var sessionIssuer SessionIssuer
+	if deps.Provisioner != nil {
+		sessionIssuer = NewMatrixSessionIssuer(deps.Provisioner)
+	}
+	idph := NewIdentityProviderHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient, sessionIssuer)
+	// MCPToolPolicy: MCP tool-level authorization (evaluate endpoint is the
+	// gateway runtime hook, authenticated but not L1-gated — workers and
+	// gateway callers use it on the hot path).
+	mth := NewMCPToolPolicyHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+	aih := NewAgentImageHandler(deps.Client, deps.APIReader, deps.Namespace, auditClient)
+
+	mux.Handle("POST /api/v1/managed-agents", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindManagedAgent, nil)(http.HandlerFunc(mah.Create)))
+	mux.Handle("GET /api/v1/managed-agents", mw.RequireAuthz(authpkg.ActionList, authpkg.KindManagedAgent, nil)(http.HandlerFunc(mah.List)))
+	mux.Handle("GET /api/v1/managed-agents/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindManagedAgent, nameFn)(http.HandlerFunc(mah.Get)))
+	mux.Handle("PUT /api/v1/managed-agents/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindManagedAgent, nameFn)(http.HandlerFunc(mah.Update)))
+	mux.Handle("DELETE /api/v1/managed-agents/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindManagedAgent, nameFn)(http.HandlerFunc(mah.Delete)))
+
+	mux.Handle("POST /api/v1/agent-releases", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindAgentRelease, nil)(http.HandlerFunc(arh.Create)))
+	mux.Handle("GET /api/v1/agent-releases", mw.RequireAuthz(authpkg.ActionList, authpkg.KindAgentRelease, nil)(http.HandlerFunc(arh.List)))
+	mux.Handle("GET /api/v1/agent-releases/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindAgentRelease, nameFn)(http.HandlerFunc(arh.Get)))
+	mux.Handle("PUT /api/v1/agent-releases/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentRelease, nameFn)(http.HandlerFunc(arh.Update)))
+	mux.Handle("DELETE /api/v1/agent-releases/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindAgentRelease, nameFn)(http.HandlerFunc(arh.Delete)))
+
+	mux.Handle("POST /api/v1/agent-endpoints", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindAgentEndpoint, nil)(http.HandlerFunc(aeh.Create)))
+	mux.Handle("GET /api/v1/agent-endpoints", mw.RequireAuthz(authpkg.ActionList, authpkg.KindAgentEndpoint, nil)(http.HandlerFunc(aeh.List)))
+	mux.Handle("GET /api/v1/agent-endpoints/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindAgentEndpoint, nameFn)(http.HandlerFunc(aeh.Get)))
+	mux.Handle("PUT /api/v1/agent-endpoints/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentEndpoint, nameFn)(http.HandlerFunc(aeh.Update)))
+	mux.Handle("DELETE /api/v1/agent-endpoints/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindAgentEndpoint, nameFn)(http.HandlerFunc(aeh.Delete)))
+
+	mux.Handle("POST /api/v1/agent-sessions", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindAgentSession, nil)(http.HandlerFunc(sessH.Create)))
+	mux.Handle("GET /api/v1/agent-sessions", mw.RequireAuthz(authpkg.ActionList, authpkg.KindAgentSession, nil)(http.HandlerFunc(sessH.List)))
+	mux.Handle("GET /api/v1/agent-sessions/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindAgentSession, nameFn)(http.HandlerFunc(sessH.Get)))
+	mux.Handle("PUT /api/v1/agent-sessions/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentSession, nameFn)(http.HandlerFunc(sessH.Update)))
+	mux.Handle("DELETE /api/v1/agent-sessions/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindAgentSession, nameFn)(http.HandlerFunc(sessH.Delete)))
+	mux.Handle("POST /api/v1/agent-sessions/{name}/close", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentSession, nameFn)(http.HandlerFunc(sessH.Close)))
+
+	mux.Handle("POST /api/v1/agent-pools", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindAgentPool, nil)(http.HandlerFunc(poolH.Create)))
+	mux.Handle("GET /api/v1/agent-pools", mw.RequireAuthz(authpkg.ActionList, authpkg.KindAgentPool, nil)(http.HandlerFunc(poolH.List)))
+	mux.Handle("GET /api/v1/agent-pools/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindAgentPool, nameFn)(http.HandlerFunc(poolH.Get)))
+	mux.Handle("PUT /api/v1/agent-pools/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentPool, nameFn)(http.HandlerFunc(poolH.Update)))
+	mux.Handle("DELETE /api/v1/agent-pools/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindAgentPool, nameFn)(http.HandlerFunc(poolH.Delete)))
+	mux.Handle("POST /api/v1/agent-pools/{name}/scale", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentPool, nameFn)(http.HandlerFunc(poolH.Scale)))
+
+	// OIDC SSO: browser routes without bearer auth (state cookie protects
+	// the callback); CRUD is L1-managed like other enterprise kinds.
+	mux.Handle("GET /api/v1/auth/oidc/{name}/login", http.HandlerFunc(idph.Login))
+	mux.Handle("GET /api/v1/auth/oidc/callback", http.HandlerFunc(idph.Callback))
+	mux.Handle("POST /api/v1/identity-providers", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindIdentityProvider, nil)(http.HandlerFunc(idph.Create)))
+	mux.Handle("GET /api/v1/identity-providers", mw.RequireAuthz(authpkg.ActionList, authpkg.KindIdentityProvider, nil)(http.HandlerFunc(idph.List)))
+	mux.Handle("GET /api/v1/identity-providers/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindIdentityProvider, nameFn)(http.HandlerFunc(idph.Get)))
+	mux.Handle("PUT /api/v1/identity-providers/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindIdentityProvider, nameFn)(http.HandlerFunc(idph.Update)))
+	mux.Handle("DELETE /api/v1/identity-providers/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindIdentityProvider, nameFn)(http.HandlerFunc(idph.Delete)))
+
+	mux.Handle("GET /api/v1/mcp-tool-policies", mw.RequireAuthz(authpkg.ActionList, authpkg.KindMCPToolPolicy, nil)(http.HandlerFunc(mth.List)))
+	mux.Handle("POST /api/v1/mcp-tool-policies", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindMCPToolPolicy, nil)(http.HandlerFunc(mth.Create)))
+	mux.Handle("POST /api/v1/mcp-tool-policies/evaluate", mw.Authenticate(http.HandlerFunc(mth.Evaluate)))
+	mux.Handle("GET /api/v1/mcp-tool-policies/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindMCPToolPolicy, nameFn)(http.HandlerFunc(mth.Get)))
+	mux.Handle("PUT /api/v1/mcp-tool-policies/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindMCPToolPolicy, nameFn)(http.HandlerFunc(mth.Update)))
+	mux.Handle("DELETE /api/v1/mcp-tool-policies/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindMCPToolPolicy, nameFn)(http.HandlerFunc(mth.Delete)))
+
+	mux.Handle("POST /api/v1/agent-images", mw.RequireAuthz(authpkg.ActionCreate, authpkg.KindAgentImage, nil)(http.HandlerFunc(aih.Create)))
+	mux.Handle("GET /api/v1/agent-images", mw.RequireAuthz(authpkg.ActionList, authpkg.KindAgentImage, nil)(http.HandlerFunc(aih.List)))
+	mux.Handle("GET /api/v1/agent-images/{name}", mw.RequireAuthz(authpkg.ActionGet, authpkg.KindAgentImage, nameFn)(http.HandlerFunc(aih.Get)))
+	mux.Handle("PUT /api/v1/agent-images/{name}", mw.RequireAuthz(authpkg.ActionUpdate, authpkg.KindAgentImage, nameFn)(http.HandlerFunc(aih.Update)))
+	mux.Handle("DELETE /api/v1/agent-images/{name}", mw.RequireAuthz(authpkg.ActionDelete, authpkg.KindAgentImage, nameFn)(http.HandlerFunc(aih.Delete)))
+
 	// Shared Worker avatar storage (Controller OSS) + Matrix profile mirror.
 	// Reads follow the worker read scope; writes are restricted to Controller
 	// admin (L1) by the handler, matching the Dashboard avatar permission.

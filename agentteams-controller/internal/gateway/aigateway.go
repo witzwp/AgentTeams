@@ -269,6 +269,12 @@ func (a *AIGatewayClient) DeauthorizeAIRoutes(_ context.Context, consumerName st
 // ExposePort / UnexposePort: cloud-platform ingress is expected to be
 // provisioned out-of-band. The agentteams control plane does not manage APIG
 // routes, so requesting port exposure through this client is an error.
+// DeleteServiceSource is Higress-only infrastructure; APIG routes are
+// platform-managed, so this fails fast like the other route operations.
+func (a *AIGatewayClient) DeleteServiceSource(context.Context, string) error {
+	return ErrUnsupportedOp
+}
+
 func (a *AIGatewayClient) ExposePort(_ context.Context, _ PortExposeRequest) error {
 	return ErrUnsupportedOp
 }

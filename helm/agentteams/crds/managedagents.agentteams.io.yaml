@@ -1,0 +1,105 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: managedagents.agentteams.io
+spec:
+  group: agentteams.io
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [endpoint]
+              properties:
+                displayName:
+                  type: string
+                endpoint:
+                  type: string
+                  description: External base URL of the agent service.
+                protocol:
+                  type: string
+                  enum: [http, mcp, matrix]
+                auth:
+                  type: string
+                  enum: [platform-consumer, none]
+                teamRef:
+                  type: string
+                capabilities:
+                  type: array
+                  items:
+                    type: string
+                healthCheck:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    intervalSeconds:
+                      type: integer
+                    timeoutSeconds:
+                      type: integer
+                enabled:
+                  type: boolean
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                matrixUserID:
+                  type: string
+                roomID:
+                  type: string
+                consumerName:
+                  type: string
+                routeName:
+                  type: string
+                lastSeen:
+                  type: string
+                  format: date-time
+                consecutiveFailures:
+                  type: integer
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Endpoint
+          type: string
+          jsonPath: .spec.endpoint
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    kind: ManagedAgent
+    listKind: ManagedAgentList
+    plural: managedagents
+    singular: managedagent
+    shortNames: [ma]

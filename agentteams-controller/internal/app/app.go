@@ -18,6 +18,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/accessresolver"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/agentconfig"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/apiserver"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/audit"
 	authpkg "github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/auth"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/backend"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/config"
@@ -752,6 +753,62 @@ func (a *App) initReconcilers(_ context.Context) error {
 		return fmt.Errorf("setup HumanReconciler: %w", err)
 	}
 
+	// --- Enterprise reconcilers (AgentCore commercial parity; see
+	// docs/design/agentcore-enterprise-features.md) ---
+	if _, err := (&controller.ManagedAgentReconciler{
+		Client:         a.mgr.GetClient(),
+		Provisioner:    a.provisioner,
+		Gateway:        a.gateway,
+		ControllerName: a.cfg.ControllerName,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup ManagedAgentReconciler: %w", err)
+	}
+	if _, err := (&controller.AgentReleaseReconciler{
+		Client:         a.mgr.GetClient(),
+		ControllerName: a.cfg.ControllerName,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup AgentReleaseReconciler: %w", err)
+	}
+	if _, err := (&controller.AgentEndpointReconciler{
+		Client:         a.mgr.GetClient(),
+		Gateway:        a.gateway,
+		ControllerName: a.cfg.ControllerName,
+		GatewayURL:     a.cfg.WorkerEnv.AIGatewayURL,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup AgentEndpointReconciler: %w", err)
+	}
+	if _, err := (&controller.AgentPoolReconciler{
+		Client:         a.mgr.GetClient(),
+		Namespace:      a.namespace,
+		ControllerName: a.cfg.ControllerName,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup AgentPoolReconciler: %w", err)
+	}
+	if err := (&controller.AgentSessionReconciler{
+		Client:    a.mgr.GetClient(),
+		Namespace: a.namespace,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup AgentSessionReconciler: %w", err)
+	}
+	if _, err := (&controller.DirectorySyncReconciler{
+		Client:         a.mgr.GetClient(),
+		APIReader:      a.mgr.GetAPIReader(),
+		Namespace:      a.namespace,
+		ControllerName: a.cfg.ControllerName,
+		Audit:          audit.NewClient(a.oss),
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup DirectorySyncReconciler: %w", err)
+	}
+	if _, err := (&controller.AgentImageReconciler{
+		Client:                a.mgr.GetClient(),
+		APIReader:             a.mgr.GetAPIReader(),
+		Scheme:                a.mgr.GetScheme(),
+		BuilderImage:          a.cfg.AgentImageBuilderImage,
+		BuilderServiceAccount: a.cfg.AgentImageBuilderServiceAccount,
+	}).SetupWithManager(a.mgr); err != nil {
+		return fmt.Errorf("setup AgentImageReconciler: %w", err)
+	}
+
 	if a.cfg.ManagerEnabled {
 		mgrReconciler := &controller.ManagerReconciler{
 			ObservabilityReader: a.mgr.GetAPIReader(),
@@ -956,11 +1013,14 @@ func (a *App) startInCluster() (*rest.Config, error) {
 	// Create/Delete by exact name.
 	sel := labels.SelectorFromSet(labels.Set{v1beta1.LabelController: a.cfg.ControllerName})
 	opts.Cache.ByObject = map[crclient.Object]cache.ByObject{
-		&v1beta1.Worker{}:  {Label: sel},
-		&v1beta1.Manager{}: {Label: sel},
-		&v1beta1.Team{}:    {Label: sel},
-		&v1beta1.Human{}:   {Label: sel},
-		&corev1.Pod{}:      {Label: sel},
+		&v1beta1.Worker{}:        {Label: sel},
+		&v1beta1.Manager{}:       {Label: sel},
+		&v1beta1.Team{}:          {Label: sel},
+		&v1beta1.Human{}:         {Label: sel},
+		&v1beta1.ManagedAgent{}:  {Label: sel},
+		&v1beta1.AgentRelease{}:  {Label: sel},
+		&v1beta1.AgentEndpoint{}: {Label: sel},
+		&corev1.Pod{}:            {Label: sel},
 	}
 
 	logger.Info("leader election configured",
