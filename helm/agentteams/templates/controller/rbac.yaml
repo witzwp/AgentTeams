@@ -34,6 +34,35 @@ rules:
   - apiGroups: ["agentteams.io"]
     resources: ["workers/status", "teams/status", "humans/status", "managers/status"]
     verbs: ["get", "update", "patch"]
+  # Enterprise surfaces (AgentCore commercial parity): remote managed agents,
+  # releases/endpoints, sessions/pools, identity providers + directory sync,
+  # MCP tool-level policies, and custom agent image builds.
+  - apiGroups: ["agentteams.io"]
+    resources:
+      - managedagents
+      - agentreleases
+      - agentendpoints
+      - agentsessions
+      - agentpools
+      - identityproviders
+      - mcptoolpolicies
+      - agentimages
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["agentteams.io"]
+    resources:
+      - managedagents/status
+      - agentreleases/status
+      - agentendpoints/status
+      - agentsessions/status
+      - agentpools/status
+      - identityproviders/status
+      - mcptoolpolicies/status
+      - agentimages/status
+    verbs: ["get", "update", "patch"]
+  # AgentImage builds run as Kaniko Jobs owned by the AgentImage CR.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

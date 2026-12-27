@@ -342,6 +342,12 @@ entries, task audit history the last 50.
 | Budget — loop iterations | simple 3 / standard 5 / full 10; explicit `iteration_budget` wins; no tier = no budget | `over_budget` flagged, work not truncated | `plugins/teamharness/mcp/common/constants.py`, `plugins/teamharness/mcp/project/flow.py` |
 | Budget — loop provenance | last 5 entries | oldest entries dropped | `plugins/teamharness/mcp/common/constants.py` |
 | Budget — task audit history | last 50 entries | oldest entries dropped | `plugins/teamharness/mcp/common/constants.py` |
+| Retry — ManagedAgent health probe | 3 attempts (backoffs 0.1 s, 0.25 s); probe timeout default 5 s | round fails loudly; `status.consecutiveFailures` grows, phase → Degraded | `agentteams-controller/internal/controller/managedagent_controller.go` |
+| Retry — OIDC discovery/JWKS fetch | 3 attempts (backoffs 0.1 s, 0.25 s); HTTP timeout 10 s | fetch error surfaces; IdP phase → Failed with `status.lastError` | `agentteams-controller/internal/auth/oidc.go` |
+| Timeout — AgentSession idle | default 1800 s (`spec.idleTimeoutSeconds` overrides) | Active → Idle (one-way; close is explicit) | `agentteams-controller/internal/controller/agentsession_controller.go` |
+| Budget — AgentPool scaling | min 1 / max 10 replicas (spec-overridable); scale-in max 1 worker per reconcile with a 60 s stabilization window | surplus workers drain (`agentteams.io/draining`) before deletion | `agentteams-controller/internal/controller/agentpool_controller.go` |
+| Timeout — AgentImage build Job | activeDeadline 1800 s, backoffLimit 1, TTL 3600 s after finish | build phase → Failed with bounded `status.lastError` | `agentteams-controller/internal/controller/agentimage_controller.go` |
+| Session — OIDC browser session | Matrix-token cookie, 24 h (`agentteams_session`, HttpOnly/SameSite=Lax); token still validated per request by whoami | expiry falls back to unauthenticated | `agentteams-controller/internal/server/session_issuer.go`, `internal/auth/middleware.go` |
 
 ## Agent-Facing Content: Writing Convention
 

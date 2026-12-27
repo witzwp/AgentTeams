@@ -1,0 +1,19 @@
+{{- if and .Values.vpcAccess.matrix.service.internal.enabled (eq .Values.matrix.provider "tuwunel") (eq .Values.matrix.mode "managed") }}
+{{- $comp := dict "root" . "component" "tuwunel" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agentteams.tuwunel.fullname" . }}-internal
+  namespace: {{ include "agentteams.namespace" . }}
+  labels:
+    {{- include "agentteams.component.labels" $comp | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentteams.component.selectorLabels" $comp | nindent 4 }}
+  ports:
+    - name: matrix
+      port: {{ .Values.matrix.tuwunel.service.port }}
+      targetPort: matrix
+      protocol: TCP
+{{- end }}

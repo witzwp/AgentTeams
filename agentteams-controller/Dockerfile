@@ -13,7 +13,11 @@ FROM ${HIGRESS_REGISTRY}/higress/golang:1.26-alpine AS builder
 
 ARG GOPROXY=https://goproxy.cn,direct
 ENV GOPROXY=${GOPROXY}
-RUN apk add --no-cache gcc musl-dev
+# APT_MIRROR mirrors the Alpine repo for China builds (e.g. mirrors.aliyun.com),
+# matching the chart's mirror-arg conventions; empty keeps the default CDN.
+ARG APT_MIRROR=""
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|dl-cdn.alpinelinux.org|${APT_MIRROR}|g" /etc/apk/repositories; fi \
+    && apk add --no-cache gcc musl-dev
 
 WORKDIR /build
 COPY go.mod go.sum ./

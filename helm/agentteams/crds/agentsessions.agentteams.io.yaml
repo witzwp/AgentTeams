@@ -1,0 +1,87 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agentsessions.agentteams.io
+spec:
+  group: agentteams.io
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [owner]
+              properties:
+                owner:
+                  type: object
+                  required: [kind, name]
+                  properties:
+                    kind:
+                      type: string
+                      enum: [Human, Worker, ManagedAgent]
+                    name:
+                      type: string
+                poolRef:
+                  type: string
+                workerRef:
+                  type: string
+                idleTimeoutSeconds:
+                  type: integer
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                assignedWorker:
+                  type: string
+                lastActivity:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Owner
+          type: string
+          jsonPath: .spec.owner.name
+        - name: Worker
+          type: string
+          jsonPath: .status.assignedWorker
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    kind: AgentSession
+    listKind: AgentSessionList
+    singular: agentsession
+    plural: agentsessions
+    shortNames: [as]

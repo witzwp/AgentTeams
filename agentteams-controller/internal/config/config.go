@@ -119,7 +119,15 @@ type Config struct {
 	K8sManagerCPURequest    string
 	K8sManagerMemoryRequest string
 	K8sManagerCPU           string
-	K8sManagerMemory        string
+	// AgentImageBuilderImage is the Kaniko executor image used by the
+	// AgentImage reconciler for high-code custom image builds
+	// (AGENTTEAMS_AGENT_IMAGE_BUILDER_IMAGE).
+	AgentImageBuilderImage string
+	// AgentImageBuilderServiceAccount is the ServiceAccount the AgentImage
+	// build Jobs run as; empty runs as the namespace default
+	// (AGENTTEAMS_AGENT_IMAGE_BUILDER_SERVICE_ACCOUNT).
+	AgentImageBuilderServiceAccount string
+	K8sManagerMemory                string
 
 	// DefaultWorkerRuntime is applied by the Worker reconciler when a Worker
 	// CR has spec.runtime unset, before falling back to "codex". Sourced
@@ -384,15 +392,17 @@ func LoadConfig() *Config {
 		SandboxPrewarmSize:           envOrDefaultInt("AGENTTEAMS_SANDBOX_PREWARM_SIZE", backend.DefaultSandboxPrewarmSize),
 		SandboxPrewarmSizeConfigured: os.Getenv("AGENTTEAMS_SANDBOX_PREWARM_SIZE") != "",
 
-		ManagerEnabled:          envOrDefault("AGENTTEAMS_MANAGER_ENABLED", "true") == "true",
-		ManagerModel:            firstNonEmpty(os.Getenv("AGENTTEAMS_MANAGER_MODEL"), envOrDefault("AGENTTEAMS_DEFAULT_MODEL", "qwen3.8-flash")),
-		ManagerRuntime:          envOrDefault("AGENTTEAMS_MANAGER_RUNTIME", "qwenpaw"),
-		ManagerImage:            os.Getenv("AGENTTEAMS_MANAGER_IMAGE"),
-		DefaultWorkerRuntime:    envOrDefault("AGENTTEAMS_DEFAULT_WORKER_RUNTIME", "codex"),
-		K8sManagerCPURequest:    envOrDefault("AGENTTEAMS_K8S_MANAGER_CPU_REQUEST", "500m"),
-		K8sManagerMemoryRequest: envOrDefault("AGENTTEAMS_K8S_MANAGER_MEMORY_REQUEST", "1Gi"),
-		K8sManagerCPU:           envOrDefault("AGENTTEAMS_K8S_MANAGER_CPU", "2"),
-		K8sManagerMemory:        envOrDefault("AGENTTEAMS_K8S_MANAGER_MEMORY", "4Gi"),
+		ManagerEnabled:                  envOrDefault("AGENTTEAMS_MANAGER_ENABLED", "true") == "true",
+		ManagerModel:                    firstNonEmpty(os.Getenv("AGENTTEAMS_MANAGER_MODEL"), envOrDefault("AGENTTEAMS_DEFAULT_MODEL", "qwen3.8-flash")),
+		ManagerRuntime:                  envOrDefault("AGENTTEAMS_MANAGER_RUNTIME", "qwenpaw"),
+		ManagerImage:                    os.Getenv("AGENTTEAMS_MANAGER_IMAGE"),
+		AgentImageBuilderImage:          envOrDefault("AGENTTEAMS_AGENT_IMAGE_BUILDER_IMAGE", "gcr.io/kaniko-project/executor:latest"),
+		AgentImageBuilderServiceAccount: os.Getenv("AGENTTEAMS_AGENT_IMAGE_BUILDER_SERVICE_ACCOUNT"),
+		DefaultWorkerRuntime:            envOrDefault("AGENTTEAMS_DEFAULT_WORKER_RUNTIME", "codex"),
+		K8sManagerCPURequest:            envOrDefault("AGENTTEAMS_K8S_MANAGER_CPU_REQUEST", "500m"),
+		K8sManagerMemoryRequest:         envOrDefault("AGENTTEAMS_K8S_MANAGER_MEMORY_REQUEST", "1Gi"),
+		K8sManagerCPU:                   envOrDefault("AGENTTEAMS_K8S_MANAGER_CPU", "2"),
+		K8sManagerMemory:                envOrDefault("AGENTTEAMS_K8S_MANAGER_MEMORY", "4Gi"),
 
 		ControllerURL:  os.Getenv("AGENTTEAMS_CONTROLLER_URL"),
 		ControllerName: os.Getenv("AGENTTEAMS_CONTROLLER_NAME"),

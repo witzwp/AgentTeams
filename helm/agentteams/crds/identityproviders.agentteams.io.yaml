@@ -1,0 +1,121 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: identityproviders.agentteams.io
+spec:
+  group: agentteams.io
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [type, issuer, clientID, clientSecretRef, redirectURL]
+              properties:
+                type:
+                  type: string
+                  enum: [oidc]
+                issuer:
+                  type: string
+                clientID:
+                  type: string
+                clientSecretRef:
+                  type: object
+                  required: [name, key]
+                  properties:
+                    name:
+                      type: string
+                    namespace:
+                      type: string
+                    key:
+                      type: string
+                redirectURL:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                claimMapping:
+                  type: object
+                  properties:
+                    username:
+                      type: string
+                    email:
+                      type: string
+                    displayName:
+                      type: string
+                    groups:
+                      type: string
+                directorySync:
+                  type: object
+                  properties:
+                    enabled:
+                      type: boolean
+                    intervalSeconds:
+                      type: integer
+                    teamMapping:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    deactivateMissing:
+                      type: boolean
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                lastSync:
+                  type: string
+                  format: date-time
+                syncedUsers:
+                  type: integer
+                lastError:
+                  type: string
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Issuer
+          type: string
+          jsonPath: .spec.issuer
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Synced
+          type: integer
+          jsonPath: .status.syncedUsers
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    kind: IdentityProvider
+    listKind: IdentityProviderList
+    plural: identityproviders
+    singular: identityprovider
+    shortNames: [idp]

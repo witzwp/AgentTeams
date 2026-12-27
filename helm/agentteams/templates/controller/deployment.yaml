@@ -41,6 +41,14 @@ spec:
           env:
             - name: AGENTTEAMS_KUBE_MODE
               value: "incluster"
+            {{- with .Values.imageBuilder.serviceAccount }}
+            - name: AGENTTEAMS_AGENT_IMAGE_BUILDER_SERVICE_ACCOUNT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.imageBuilder.builderImage }}
+            - name: AGENTTEAMS_AGENT_IMAGE_BUILDER_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
             - name: AGENTTEAMS_HTTP_ADDR
               value: {{ printf ":%v" .Values.controller.service.targetPort | quote }}
             - name: AGENTTEAMS_METRICS_BIND_ADDR

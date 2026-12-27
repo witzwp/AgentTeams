@@ -112,8 +112,13 @@ func (s source) matrixLocalpart(spec *v1beta1.HumanSpec) (string, error) {
 	if spec.IdentitySource == nil {
 		return "", fmt.Errorf("identitySource is required for external_sso")
 	}
-	issuer := spec.IdentitySource.Issuer
-	subject := spec.IdentitySource.Subject
+	return MatrixLocalpart(spec.IdentitySource.Issuer, spec.IdentitySource.Subject)
+}
+
+// MatrixLocalpart derives the deterministic SSO Matrix localpart for an
+// issuer/subject pair — the single derivation shared by the external_sso
+// identity source and the OIDC login session issuer.
+func MatrixLocalpart(issuer, subject string) (string, error) {
 	if issuer == "" {
 		return "", fmt.Errorf("identitySource.issuer must not be empty")
 	}

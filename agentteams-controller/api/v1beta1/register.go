@@ -30,6 +30,22 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&LoopList{},
 		&ModelAccessTable{},
 		&ModelAccessTableList{},
+		&ManagedAgent{},
+		&ManagedAgentList{},
+		&AgentRelease{},
+		&AgentReleaseList{},
+		&AgentEndpoint{},
+		&AgentEndpointList{},
+		&AgentSession{},
+		&AgentSessionList{},
+		&AgentPool{},
+		&AgentPoolList{},
+		&IdentityProvider{},
+		&IdentityProviderList{},
+		&MCPToolPolicy{},
+		&MCPToolPolicyList{},
+		&AgentImage{},
+		&AgentImageList{},
 	)
 	metav1.AddToGroupVersion(scheme, SchemeGroupVersion)
 	return nil

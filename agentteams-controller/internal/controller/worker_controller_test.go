@@ -211,6 +211,10 @@ type workerTestGateway struct {
 	authorizedAPIs []string
 }
 
+func (g *workerTestGateway) DeleteServiceSource(_ context.Context, name string) error {
+	return nil
+}
+
 func (g *workerTestGateway) EnsureConsumer(context.Context, gateway.ConsumerRequest) (*gateway.ConsumerResult, error) {
 	return &gateway.ConsumerResult{}, nil
 }

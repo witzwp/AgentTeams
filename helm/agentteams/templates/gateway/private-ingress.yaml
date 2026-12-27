@@ -1,0 +1,52 @@
+{{- if .Values.vpcAccess.gateway.privateIngress.enabled }}
+{{- if ne (include "agentteams.gateway.higress.enabled" .) "true" }}
+{{- fail "vpcAccess.gateway.privateIngress requires gateway.provider=higress with gateway.mode=managed (there is no in-cluster Higress gateway to point at otherwise)" }}
+{{- end }}
+{{- $hosts := .Values.vpcAccess.gateway.privateIngress.hosts }}
+{{- if not $hosts }}
+{{- fail "vpcAccess.gateway.privateIngress.hosts is required when privateIngress is enabled" }}
+{{- end }}
+{{- $comp := dict "root" . "component" "gateway" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "agentteams.fullname" . }}-gateway-private
+  namespace: {{ include "agentteams.namespace" . }}
+  labels:
+    {{- include "agentteams.component.labels" $comp | nindent 4 }}
+  {{- with .Values.vpcAccess.gateway.privateIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.vpcAccess.gateway.privateIngress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: higress-gateway
+                port:
+                  number: 80
+    {{- end }}
+  {{- $tls := .Values.vpcAccess.gateway.privateIngress.tls }}
+  {{- $mtlsSecret := .Values.vpcAccess.mtls.gatewaySecretName }}
+  {{- if or $tls $mtlsSecret }}
+  tls:
+    {{- if $mtlsSecret }}
+    {{- range $hosts }}
+    - hosts:
+        - {{ . | quote }}
+      secretName: {{ $mtlsSecret }}
+    {{- end }}
+    {{- else }}
+    {{- toYaml $tls | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}

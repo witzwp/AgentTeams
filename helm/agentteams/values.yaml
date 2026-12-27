@@ -218,6 +218,34 @@ unifiedEntry:
   # Dashboard upstream served at /dashboard when the dashboard is deployed.
   dashboardURL: ""
 
+# ── VPC access (private ingress / internal services / NetworkPolicy) ────────
+# Enterprise private-network deployment options. Everything here is opt-in:
+# with the defaults below the chart renders exactly the same resources as
+# before. See docs/deployment/vpc-access.md for the full topology guide.
+vpcAccess:
+  gateway:
+    privateIngress:
+      enabled: false          # extra Ingress for the Higress gateway on an internal LB only
+      className: ""           # ingressClass, e.g. "alibabacloud" for ACK internal SLB
+      annotations: {}         # LB-controller annotations (address-type, cert, ...)
+      hosts: []               # private hostnames, e.g. ["agentteams.internal.example.com"]
+      tls: []                 # [{hosts: [...], secretName: ...}] for the private ingress
+  controller:
+    service:
+      internal:
+        enabled: false        # extra ClusterIP Service for the controller API (VPC-internal only)
+        annotations: {}
+  matrix:
+    service:
+      internal:
+        enabled: false        # extra ClusterIP Service for Tuwunel (no external exposure)
+  networkPolicy:
+    enabled: false            # default-deny ingress + same-namespace allow; see docs
+    extraIngress: []          # additional ingress rules appended to the allow list
+    extraEgress: []           # additional egress rules (egress itself stays allow-all)
+  mtls:
+    gatewaySecretName: ""     # optional TLS secret override for the private ingress
+
 # ── Controller (CRD reconciler + worker lifecycle + gateway + credentials) ─
 controller:
   assistantTopicAutoArchiveDays: 15  # 0 disables independent conversation archiving
@@ -380,3 +408,13 @@ worker:
 # workers to QwenPaw. `helm upgrade --no-hooks` bypasses the gate entirely.
 copawGate:
   force: false
+
+# ── Agent image builder (AgentImage builds) ──────────────────────────────
+# The AgentImage reconciler runs high-code custom image builds as Kaniko
+# Jobs (see docs/design/agentcore-enterprise-features.md §6). Both knobs are
+# optional: the Jobs run as the namespace default ServiceAccount and the
+# upstream Kaniko executor image unless overridden here. Registry push auth
+# comes from the AgentImage's push.secretRef, never from these settings.
+imageBuilder:
+  serviceAccount: ""
+  builderImage: ""
