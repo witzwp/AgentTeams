@@ -296,6 +296,46 @@ class RecoveryTests(unittest.TestCase):
                         recovery.checkpoint("stable-task", "team", expected)
                 self.assertEqual(len(posts), 1, "read-back must not replay the write or native tool")
 
+    def test_released_execution_cannot_confirm_a_normal_checkpoint_with_identical_progress(self):
+        progress = {**self.task["execution"]["checkpoint"], "version": 4}
+        confirmed = copy.deepcopy(self.snapshot)
+        confirmed["tasks"][0]["task"]["execution"].update(state="released", checkpoint=progress)
+        request = Mock(side_effect=[self.snapshot, RecoveryUnavailable("lost"), confirmed])
+        with self.assertRaises(RecoveryUnavailable):
+            Recovery(request=request).checkpoint("stable-task", "team", progress)
+
+    def test_lost_release_response_requires_matching_owner_progress_and_state(self):
+        self.task["execution"]["state"] = "active"
+        identity = {**self.task["execution"], "task_id": "stable-task", "team_id": "team"}
+        for change in ("active", "reclaimed", "process", "instance", "controller", "team", "progress", "unavailable"):
+            with self.subTest(change=change), patch("worker_activity.record") as record:
+                confirmed = copy.deepcopy(self.snapshot)
+                entry = confirmed["tasks"][0]
+                execution = entry["task"]["execution"]
+                execution["state"] = "released"
+                execution["checkpoint"]["version"] += 1
+                if change == "active":
+                    execution["state"] = "active"
+                elif change == "reclaimed":
+                    execution["generation"] += 1
+                elif change == "process":
+                    execution["process_id"] = "other"
+                elif change == "instance":
+                    execution["instance_id"] = "other"
+                elif change == "controller":
+                    confirmed["instance_id"] = "other"
+                elif change == "team":
+                    entry["team_id"] = "other"
+                elif change == "progress":
+                    execution["checkpoint"]["completed_steps"] = ["different"]
+                elif change == "unavailable":
+                    confirmed = RecoveryUnavailable("read failed")
+                request = Mock(side_effect=[self.snapshot, self.snapshot, RecoveryUnavailable("lost"), confirmed])
+                with self.assertRaises(RecoveryUnavailable):
+                    Recovery(request=request).release_failed_turn(identity)
+                self.assertEqual([call.args[0] for call in request.call_args_list], ["GET", "GET", "POST", "GET"])
+                record.assert_not_called()
+
     def test_message_checkpoint_lost_response_uses_same_exact_readback_rule(self):
         from worker_matrix_state import WorkerMatrix
         for change in ("none", "checkpoint", "generation", "process", "runtime", "instance"):
@@ -346,7 +386,12 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(response=response):
                 self._check_lost_checkpoint_response(response)
 
-    def _check_lost_checkpoint_response(self, response):
+    def test_real_http_lost_release_response_confirms_progress_without_replaying_release(self):
+        for response in (None, b'{"task":'):
+            with self.subTest(response=response):
+                self._check_lost_checkpoint_response(response, release=True)
+
+    def _check_lost_checkpoint_response(self, response, *, release=False):
         import http.server
         import socket
         import threading
@@ -372,7 +417,10 @@ class RecoveryTests(unittest.TestCase):
                 committed["saved_at"] = "2026-11-28T06:00:00Z"
                 for field in ("completed_steps", "remaining_steps", "artifacts"):
                     committed.setdefault(field, None)
-                snapshot["tasks"][0]["task"]["execution"]["checkpoint"] = committed
+                execution = snapshot["tasks"][0]["task"]["execution"]
+                execution["checkpoint"] = committed
+                if body["action"] == "release":
+                    execution["state"] = "released"
                 if response is None:
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.connection.close()
@@ -387,8 +435,16 @@ class RecoveryTests(unittest.TestCase):
                         patch("task_recovery.Path.read_text", return_value="fixture-token"):
                     recovery = Recovery()
                     identity = {**self.task["execution"], "task_id": "stable-task", "team_id": "team"}
-                    operation = recovery.begin_tools(identity, [{"id": "call-one", "name": "fixture", "arguments": {}}])
-                    self.assertEqual(operation, snapshot["tasks"][0]["task"]["execution"]["checkpoint"]["operation"]["id"])
+                    execution = snapshot["tasks"][0]["task"]["execution"]
+                    if release:
+                        with patch("worker_activity.record") as record:
+                            self.assertTrue(recovery.release_failed_turn(identity))
+                            record.assert_called_once_with("task:stable-task", False)
+                        self.assertEqual(execution["state"], "released")
+                        self.assertEqual(execution["checkpoint"]["completed_steps"], ["one"])
+                    else:
+                        operation = recovery.begin_tools(identity, [{"id": "call-one", "name": "fixture", "arguments": {}}])
+                        self.assertEqual(operation, execution["checkpoint"]["operation"]["id"])
                     self.assertEqual(methods[methods.index("POST"):], ["POST", "GET"])
             finally:
                 server.shutdown()
@@ -462,6 +518,64 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(cp["delivery"], "pending")
         self.assertTrue(cp["reply_txn"].startswith("task-reply:"))
         self.assertEqual(upload.call_args.kwargs["input"], b"Saved answer")
+
+    def test_late_final_cannot_restart_released_work(self):
+        self.task["execution"]["state"] = "released"
+        with patch.object(self.recovery, "claim", side_effect=AssertionError("unexpected restart")), \
+                self.assertRaises(RecoveryConflict):
+            self.recovery.prepare_reply("stable-task", "team", "late answer")
+
+    def test_native_reply_cannot_follow_a_same_process_reclaim(self):
+        # A claim of released work advances the generation without changing
+        # the process, instance or checkpoint. The old callback already passed owned().
+        self.task["execution"]["state"] = "released"
+        fresh = copy.deepcopy(self.snapshot)
+        fresh["tasks"][0]["etag"] = "reclaimed"
+        fresh["tasks"][0]["task"]["execution"].update(state="active", generation=3)
+        with patch("task_recovery.subprocess.run") as upload:
+            self._assert_stale_callback(fresh, "prepare_reply", text="late answer")
+        upload.assert_not_called()
+
+    def test_delivery_cannot_acknowledge_a_newer_pending_reply(self):
+        self.task["execution"]["state"] = "active"
+        cp = self.task["execution"]["checkpoint"]
+        cp.update(delivery="pending", reply_txn="old", result={"key": "old.txt"})
+        fresh = copy.deepcopy(self.snapshot)
+        fresh["tasks"][0]["etag"] = "another-reply"
+        # Another callback acknowledged v3 and saved the next progress reply.
+        fresh["tasks"][0]["task"]["execution"]["checkpoint"].update(
+            version=5, reply_txn="new", result={"key": "new.txt"})
+        self._assert_stale_callback(fresh, "delivered", event_id="$old")
+
+    def _assert_stale_callback(self, fresh, action, **fields):
+        import task_recovery_rpc as rpc
+        identity = {"task_id": "stable-task", "team_id": "team", "generation": 2,
+                    "instance_id": self.snapshot["instance_id"]}
+
+        def read(method, path, *args):
+            self.assertEqual(method, "GET", "a stale callback must not write the replacement checkpoint")
+            return self.snapshot if self.request.call_count == 1 else fresh
+
+        self.request.side_effect = read
+        with patch.object(rpc, "enabled", return_value=True), \
+                patch.object(rpc, "Recovery", return_value=self.recovery), \
+                patch.dict(os.environ, {"AGENTTEAMS_STORAGE_PREFIX": "alias/bucket"}), \
+                self.assertRaises(RecoveryConflict):
+            rpc.execute({"action": action, "identity": identity, **fields})
+
+    def test_reclaim_during_reply_upload_prevents_checkpoint_write(self):
+        self.task["execution"]["state"] = "active"
+        fresh = copy.deepcopy(self.snapshot)
+        fresh["tasks"][0]["etag"] = "reclaimed"
+        execution = fresh["tasks"][0]["task"]["execution"]
+        execution["generation"] += 1
+        execution["checkpoint"]["version"] += 1  # release, then reclaim
+        self.request.side_effect = [self.snapshot, fresh, fresh]
+        with patch.dict(os.environ, {"AGENTTEAMS_STORAGE_PREFIX": "alias/bucket"}), \
+                patch("task_recovery.subprocess.run") as upload, self.assertRaises(RecoveryConflict):
+            self.recovery.save_reply("stable-task", "team", "late answer")
+        upload.assert_called_once()
+        self.assertTrue(all(call.args[0] == "GET" for call in self.request.call_args_list))
 
     def test_delivery_only_reuses_saved_transaction_and_result(self):
         cp = self.task["execution"]["checkpoint"]
@@ -547,7 +661,7 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(self.recovery, "claim", side_effect=RecoveryConflict("no submitted report")) as claim, patch.object(self.recovery, "save_reply", return_value={"saved": True}) as save:
             saved, body = self.recovery.prepare_reply("stable-task", "team", "Native final answer")
         self.assertEqual((saved, body), ({"saved": True}, "Native final answer"))
-        save.assert_called_once_with("stable-task", "team", "Native final answer")
+        save.assert_called_once_with("stable-task", "team", "Native final answer", task=self.task)
         claim.assert_not_called()
 
     def test_active_submitted_callback_prefers_authoritative_report_over_native_text(self):
