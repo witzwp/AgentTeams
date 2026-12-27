@@ -61,6 +61,14 @@ type ManagedAgentReconciler struct {
 	Probe func(ctx context.Context, target string, timeout time.Duration) error
 }
 
+// managedAgentProvisionedConsumerName is the gateway consumer the provisioner
+// creates for this agent ("worker-" + runtime name, per ProvisionWorker).
+// Referencing it — rather than ensuring a second consumer with the same
+// credential — avoids the console's duplicate-key rejection.
+func managedAgentProvisionedConsumerName(ma *v1beta1.ManagedAgent) string {
+	return "worker-" + managedAgentResourceName(ma)
+}
+
 // managedAgentResourceName names every gateway resource owned by one
 // ManagedAgent (service source, route, and platform consumer).
 func managedAgentResourceName(ma *v1beta1.ManagedAgent) string {
@@ -195,7 +203,7 @@ func (r *ManagedAgentReconciler) Reconcile(ctx context.Context, req reconcile.Re
 		// local copy, and this closure runs against a freshly fetched object.
 		status.LastSeen = ma.Status.LastSeen
 		status.ConsecutiveFailures = ma.Status.ConsecutiveFailures
-		status.ConsumerName = managedAgentResourceName(&ma)
+		status.ConsumerName = managedAgentProvisionedConsumerName(&ma)
 		status.RouteName = managedAgentResourceName(&ma)
 		status.Phase = phase
 		status.ObservedGeneration = ma.Generation
@@ -243,30 +251,12 @@ func (r *ManagedAgentReconciler) reconcileGatewayResources(ctx context.Context, 
 	if auth != v1beta1.ManagedAgentAuthPlatformConsumer {
 		return nil
 	}
-	key, err := r.managedAgentGatewayKey(ctx, ma)
-	if err != nil {
-		return fmt.Errorf("resolve gateway key for %s: %w", name, err)
-	}
-	if _, err := r.Gateway.EnsureConsumer(ctx, gateway.ConsumerRequest{Name: name, CredentialKey: key}); err != nil {
-		return fmt.Errorf("ensure consumer %s: %w", name, err)
-	}
+	// Inbound auth: the consumer ALREADY exists — ProvisionWorker creates
+	// "worker-<runtimeName>" with this agent's credential. Creating a second
+	// consumer carrying the same key is rejected by the gateway console
+	// ("Key auth credential already in use"), so we reference the existing
+	// consumer instead of ensuring a duplicate.
 	return nil
-}
-
-// managedAgentGatewayKey reads the provisioned consumer key from the
-// credential layer. Satisfied by *service.Provisioner; a bare
-// WorkerProvisioner without key access (e.g. the test mock) surfaces an
-// error here, which the reconcile reports as a requeueable condition.
-type managedAgentKeyReader interface {
-	WorkerGatewayKey(ctx context.Context, name string) (string, error)
-}
-
-func (r *ManagedAgentReconciler) managedAgentGatewayKey(ctx context.Context, ma *v1beta1.ManagedAgent) (string, error) {
-	kr, ok := r.Provisioner.(managedAgentKeyReader)
-	if !ok {
-		return "", fmt.Errorf("provisioner does not expose gateway keys")
-	}
-	return kr.WorkerGatewayKey(ctx, managedAgentResourceName(ma))
 }
 
 // deleteGatewayResources removes route and consumer (best-effort: individual
@@ -280,8 +270,9 @@ func (r *ManagedAgentReconciler) deleteGatewayResources(ctx context.Context, ma 
 	if err := r.Gateway.DeleteRoute(ctx, name); err != nil {
 		logger.Error(err, "delete managed agent route (non-fatal)", "name", name)
 	}
-	if err := r.Gateway.DeleteConsumer(ctx, name); err != nil {
-		logger.Error(err, "delete managed agent consumer (non-fatal)", "name", name)
+	// The consumer was created by ProvisionWorker under the worker- prefix.
+	if err := r.Gateway.DeleteConsumer(ctx, managedAgentProvisionedConsumerName(ma)); err != nil {
+		logger.Error(err, "delete managed agent consumer (non-fatal)", "name", managedAgentProvisionedConsumerName(ma))
 	}
 }
 

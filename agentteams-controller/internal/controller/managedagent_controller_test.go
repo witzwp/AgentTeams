@@ -197,7 +197,11 @@ func TestManagedAgent_ProvisionsIdentityAndGateway(t *testing.T) {
 	if got.Status.RoomID != "!room-managed-crm:localhost" {
 		t.Errorf("roomID = %q", got.Status.RoomID)
 	}
-	if got.Status.ConsumerName != "managed-crm" || got.Status.RouteName != "managed-crm" {
+	// ConsumerName references the provisioner-created "worker-" consumer
+	// (ProvisionWorker creates it with the agent's credential; the
+	// reconciler must not ensure a duplicate — the console rejects a
+	// second consumer carrying the same key).
+	if got.Status.ConsumerName != "worker-managed-crm" || got.Status.RouteName != "managed-crm" {
 		t.Errorf("consumer/route = %q/%q", got.Status.ConsumerName, got.Status.RouteName)
 	}
 	if got.Status.LastSeen == nil {
@@ -227,8 +231,8 @@ func TestManagedAgent_ProvisionsIdentityAndGateway(t *testing.T) {
 		len(rig.gw.routes[0].Domains) != 1 || rig.gw.routes[0].Domains[0] != "managed-crm.agentteams.io" {
 		t.Errorf("routes = %+v", rig.gw.routes)
 	}
-	if len(rig.gw.consumers) != 1 || rig.gw.consumers[0].Name != "managed-crm" || rig.gw.consumers[0].CredentialKey == "" {
-		t.Errorf("consumers = %+v", rig.gw.consumers)
+	if len(rig.gw.consumers) != 0 {
+		t.Errorf("consumers = %+v, want none (provisioner-created consumer is referenced, not duplicated)", rig.gw.consumers)
 	}
 
 	// Probe used the default path against the endpoint.
@@ -337,7 +341,7 @@ func TestManagedAgent_DisabledDeletesRouteAndConsumer(t *testing.T) {
 	if len(rig.gw.deletedRoutes) != 1 || rig.gw.deletedRoutes[0] != "managed-crm" {
 		t.Errorf("deleted routes = %v", rig.gw.deletedRoutes)
 	}
-	if len(rig.gw.deletedConsumers) != 1 || rig.gw.deletedConsumers[0] != "managed-crm" {
+	if len(rig.gw.deletedConsumers) != 1 || rig.gw.deletedConsumers[0] != "worker-managed-crm" {
 		t.Errorf("deleted consumers = %v", rig.gw.deletedConsumers)
 	}
 	if len(rig.prov.Calls.ProvisionWorker) != 0 {
@@ -391,7 +395,7 @@ func TestManagedAgent_FinalizerCleanup(t *testing.T) {
 	if len(rig.gw.deletedRoutes) != 1 || rig.gw.deletedRoutes[0] != "managed-crm" {
 		t.Errorf("deleted routes = %v", rig.gw.deletedRoutes)
 	}
-	if len(rig.gw.deletedConsumers) != 1 || rig.gw.deletedConsumers[0] != "managed-crm" {
+	if len(rig.gw.deletedConsumers) != 1 || rig.gw.deletedConsumers[0] != "worker-managed-crm" {
 		t.Errorf("deleted consumers = %v", rig.gw.deletedConsumers)
 	}
 	if len(rig.prov.Calls.LeaveAllWorkerRooms) != 1 || rig.prov.Calls.LeaveAllWorkerRooms[0] != "managed-crm" {
