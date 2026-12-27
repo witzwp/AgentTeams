@@ -591,8 +591,9 @@ jobs:
         id: tests
         env:
           AGENTTEAMS_LLM_API_KEY: ${{ secrets.AGENTTEAMS_LLM_API_KEY }}
-          AGENTTEAMS_LLM_PROVIDER: qwen
-          AGENTTEAMS_DEFAULT_MODEL: ${{ inputs.model || 'qwen3.6-plus' }}
+          AGENTTEAMS_LLM_PROVIDER: ${{ vars.AGENTTEAMS_LLM_PROVIDER || 'qwen' }}
+          AGENTTEAMS_OPENAI_BASE_URL: ${{ vars.AGENTTEAMS_OPENAI_BASE_URL }}
+          AGENTTEAMS_DEFAULT_MODEL: ${{ inputs.model || vars.AGENTTEAMS_DEFAULT_MODEL || 'qwen3.6-plus' }}
           AGENTTEAMS_MANAGER_RUNTIME: ${{ matrix.manager_runtime }}
           # Propagate the worker runtime to worker-creating tests too. Without
           # this the apply-zip path (test-15) silently falls back to openclaw
@@ -786,7 +787,7 @@ jobs:
           echo "- Tests: \`${{ env[matrix.filter_env] }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Manager Runtime: \`${{ matrix.manager_runtime }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Worker Runtime: \`${{ matrix.worker_runtime }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Model: \`${{ inputs.model || 'qwen3.6-plus' }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Model: \`${{ inputs.model || vars.AGENTTEAMS_DEFAULT_MODEL || 'qwen3.6-plus' }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Install Mode: embedded (make test-embedded)" >> $GITHUB_STEP_SUMMARY
 
 # ============================================================
@@ -847,7 +848,9 @@ jobs:
           AGENTTEAMS_VERSION=$VERSION \
           AGENTTEAMS_MOUNT_SOCKET=1 \
           AGENTTEAMS_MATRIX_E2EE=0 \
-          AGENTTEAMS_LLM_PROVIDER=qwen \
+          AGENTTEAMS_LLM_PROVIDER=${{ vars.AGENTTEAMS_LLM_PROVIDER || 'qwen' }} \
+          AGENTTEAMS_OPENAI_BASE_URL=${{ vars.AGENTTEAMS_OPENAI_BASE_URL }} \
+          AGENTTEAMS_DEFAULT_MODEL=${{ inputs.model || vars.AGENTTEAMS_DEFAULT_MODEL || 'qwen3.6-plus' }} \
           AGENTTEAMS_INSTALL_MANAGER_IMAGE=agentteams/manager:${VERSION} \
           AGENTTEAMS_INSTALL_WORKER_IMAGE=agentteams/agentteams-harness-openclaw:${VERSION} \
           AGENTTEAMS_INSTALL_CONTROLLER_IMAGE=agentteams/agentteams-controller:${VERSION} \
